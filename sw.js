@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aurum-v105';
+const CACHE_NAME = 'aurum-v106';
 const STATIC_ASSETS = [
   '/aurum-app/tickers.js',
   '/aurum-app/manifest.json',
