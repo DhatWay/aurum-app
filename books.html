@@ -294,9 +294,9 @@ function renderPanel() {
 
   if (platform) {
     html += '<div class="foot">' + (tab === 'kraken'
-      ? 'Kraken: buys at its spot taker fee. Shorts BTC, ETH and SOL through US futures when a whole contract fits ($0.0113 a contract each way), and its other 23 shortable coins through US margin — the spot fee each way plus Kraken\'s opening and 4-hourly rollover fees, at the top of its published 0.01–0.05% range.'
+      ? 'Kraken: buys at its spot taker fee. Shorts the 15 coins it has a US future for — BTC, ETH, SOL, XRP, ADA, DOGE, XLM, HBAR, LTC, BCH, AVAX, LINK, DOT, AAVE and SHIB — through futures when a whole contract fits ($0.0113 a contract each way), and its other 11 shortable coins through US margin — the spot fee each way plus Kraken\'s opening and 4-hourly rollover fees, at the top of its published 0.01–0.05% range.'
       : 'Coinbase: buys at its spot taker fee. Shorts only through its US perpetual-style futures, in whole contracts where the size is published — about 0.02% each way, at least $0.15 an order.') +
-      ' Futures funding payments are not included. Positions are managed by the position monitor with the same exit rule and trailing stop as the main book.</div>';
+      ' Futures funding payments are not included. Positions are managed by the position monitor with the same exit rule and trailing stop as the main book, and stops and targets fill where an order resting on the exchange would have, from its 1-minute prices.</div>';
   }
   el.innerHTML = html;
 }
