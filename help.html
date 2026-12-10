@@ -820,7 +820,7 @@
         <div class="faq-question-text">Which coins can each book short?</div>
         <div class="faq-icon">+</div>
       </div>
-      <div class="faq-answer"><strong>Kraken:</strong> 26 coins through its US margin program &mdash; BTC, ADA, AVAX, DOGE, ETH, LINK, LTC, SOL, SUI, XRP, AAVE, BCH, CRV, DOT, HBAR, HYPE, PEPE, SHIB, TRX, UNI, ZEC, PENGU, NEAR, RENDER, ALGO and XLM. BTC, ETH and SOL go through its US futures instead when a whole contract fits the position. <strong>Coinbase:</strong> only through its US perpetual-style futures &mdash; BTC, ETH, SOL, XRP, DOGE, XLM, ADA, BCH, LTC, AVAX, LINK, DOT, HBAR, SUI, ZEC, ENA, NEAR, ONDO, AAVE, BNB, PEPE, HYPE and SHIB.</div>
+      <div class="faq-answer"><strong>Kraken:</strong> 26 coins through its US margin program &mdash; BTC, ADA, AVAX, DOGE, ETH, LINK, LTC, SOL, SUI, XRP, AAVE, BCH, CRV, DOT, HBAR, HYPE, PEPE, SHIB, TRX, UNI, ZEC, PENGU, NEAR, RENDER, ALGO and XLM. The 15 that also have a Kraken US future &mdash; BTC, ETH, SOL, XRP, ADA, DOGE, XLM, HBAR, LTC, BCH, AVAX, LINK, DOT, AAVE and SHIB &mdash; go through futures instead whenever a whole contract fits the position, because futures cost about a cent a contract against margin's fees. <strong>Coinbase:</strong> only through its US perpetual-style futures &mdash; BTC, ETH, SOL, XRP, DOGE, XLM, ADA, BCH, LTC, AVAX, LINK, DOT, HBAR, SUI, ZEC, ENA, NEAR, ONDO, AAVE, BNB, PEPE, HYPE and SHIB.</div>
     </div>
 
     <div class="faq-item" data-keywords="books fees costs margin rollover futures contract funding">
@@ -837,6 +837,14 @@
         <div class="faq-icon">+</div>
       </div>
       <div class="faq-answer">Yes. Every book position, long or short, is managed by the position monitor every 15 minutes with the main book's exit rule &mdash; the same trailing stop, breakeven floor, 2:1 target, gap protection and timeouts.</div>
+    </div>
+
+    <div class="faq-item" data-keywords="stop fill price gap jump candles exchange resting order slippage">
+      <div class="faq-question" onclick="toggleFaq(this)">
+        <div class="faq-question-text">At what price does a stop or target close?</div>
+        <div class="faq-icon">+</div>
+      </div>
+      <div class="faq-answer">Where an order resting on the exchange would have filled. The monitor looks every 15 minutes, so when a position is near a level or past one, it walks the exchange's 1-minute prices since its last look and finds the first that reached the stop or the target. A stop fills at the stop &mdash; or, if the price jumped over it between two minutes, at the first price past it. A target fills at the target. It checks the stop that was in place during those minutes, before the trailing stop moves. This applies to the main book and both platform books. Prices come from Kraken for the main book and the Kraken book, and from Coinbase for the Coinbase book. Without them it uses CoinGecko's 5-minute prices, and with no price history at all, the current price.</div>
     </div>
 
     <div class="faq-item" data-keywords="books switch toggle on off">
