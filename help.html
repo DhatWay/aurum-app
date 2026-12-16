@@ -863,6 +863,14 @@
       <div class="faq-answer">Not at the moment. The platform books trade crypto only; stocks stay in your main book in the Simulator.</div>
     </div>
 
+    <div class="faq-item" data-keywords="books restate restated restatement undo margin futures correct past trades kept as recorded">
+      <div class="faq-question" onclick="toggleFaq(this)">
+        <div class="faq-question-text">What does Restate past trades do?</div>
+        <div class="faq-icon">+</div>
+      </div>
+      <div class="faq-answer">It corrects the Kraken book's early closed trades to what the current rules would have recorded. Before the December update, shorts in coins that have a Kraken US future went through margin, which cost $3&ndash;10 a trade instead of about a cent a contract, and a stop could be filled at the price the monitor saw on its next look rather than where a real stop order fills. Restating moves each such margin short to futures &mdash; whole contracts, futures costs, the same entry and exit prices &mdash; and re-fills each stop recorded past its level from the exchange's own prices for those minutes: at the stop, or at the first price past it if the price jumped. A trade marked <strong>kept as recorded</strong> was left alone: either the exchange never reached its stop at the time, so it would have stayed open and what happened next can't be known, or there were no prices for that window. Each restated trade shows what changed and what it was recorded as, and <strong>Undo restatement</strong> puts every recorded figure back. Needs <strong>add_restatement.sql</strong>.</div>
+    </div>
+
     <div class="faq-item" data-keywords="books setup sql deploy not set up">
       <div class="faq-question" onclick="toggleFaq(this)">
         <div class="faq-question-text">The Books page says the books aren't set up.</div>
