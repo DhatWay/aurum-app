@@ -57,6 +57,7 @@ td.num, th.num { text-align: right; font-family: 'IBM Plex Mono', monospace; }
 .tag { font-family: 'IBM Plex Mono', monospace; font-size: 0.58rem; letter-spacing: 0.1em; padding: 0.1rem 0.3rem; border: 1px solid; }
 .tag.long { color: var(--positive); } .tag.short { color: var(--danger); }
 .small-dim { color: var(--muted); font-size: 0.66rem; }
+.small-warn { color: #D9A85B; font-size: 0.66rem; }
 .empty { color: var(--muted); font-size: 0.8rem; padding: 0.4rem 0 0.8rem; }
 .foot { color: var(--muted); font-size: 0.72rem; line-height: 1.5; margin-top: 0.6rem; }
 </style>
@@ -107,6 +108,12 @@ const REASONS = {
 };
 let state = { ready: false, ports: {}, trades: { kraken: [], coinbase: [] }, runs: [], app: null };
 let tab = 'kraken';
+// Coins with a Kraken US future. Must match KRAKEN_FUTURES in platform-books.
+const KRAKEN_FUTURES = new Set(['BTC', 'ETH', 'SOL', 'XRP', 'ADA', 'DOGE', 'XLM', 'HBAR', 'LTC', 'BCH', 'AVAX', 'LINK', 'DOT', 'AAVE', 'SHIB']);
+const FLAG_TEXT = {
+  stayed_open: 'kept as recorded: the exchange never reached its stop then, so it would have stayed open',
+  no_history: 'kept as recorded: no price history for that window',
+};
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => '$' + Math.abs(Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -211,6 +218,33 @@ function card(v) {
       (v.feePct != null ? Number(v.feePct).toFixed(2) + '% a side · tier ' + (v.feeTier || 1) : '—') + '</span></div>') + '</div>';
 }
 
+// Restating: closed trades it would still look at, and what it has changed.
+// Mirrors restateOne in platform-books: a Kraken margin short in a coin with a
+// Kraken future, or a stop close recorded away from its stop.
+function restateInfo(book) {
+  const closed = (state.trades[book] || []).filter(t => t.status === 'closed');
+  const ready = closed.length ? 'restated_at' in closed[0] : true;      // false until add_restatement.sql has run
+  const pending = closed.filter(t => {
+    if (t.restated_at || t.type !== 'crypto' || Number(t.scaled_shares) > 0) return false;
+    const short = String(t.direction).toLowerCase() === 'short';
+    const reroute = book === 'kraken' && t.route === 'margin' && short && KRAKEN_FUTURES.has(String(t.ticker).toUpperCase());
+    const stop = Number(t.stop_loss), exit = Number(t.current_price);
+    const refill = (t.close_reason === 'stop_loss' || t.close_reason === 'trailing_stop') && stop > 0 && exit > 0 &&
+                   Math.abs(exit - stop) / stop > 0.0005;
+    return reroute || refill;
+  });
+  const changed = closed.filter(t => t.original && typeof t.original === 'object');
+  const was = t => changed.includes(t) ? Number(t.original.gain_loss) || 0 : Number(t.gain_loss) || 0;
+  return {
+    ready, pending, changed,
+    flagged: closed.filter(t => t.restate_flag),
+    rerouted: changed.filter(t => t.route === 'futures' && t.original.route === 'margin').length,
+    refilled: changed.filter(t => Number(t.current_price) !== Number(t.original.current_price)).length,
+    recorded: closed.reduce((s, t) => s + was(t), 0),
+    now: closed.reduce((s, t) => s + (Number(t.gain_loss) || 0), 0),
+  };
+}
+
 function render() {
   const views = [bookView('app')];
   if (state.ready) BOOKS.forEach(b => views.push(bookView(b)));
@@ -247,10 +281,24 @@ function renderPanel() {
   const v = bookView(tab);
   const platform = tab !== 'app';
   const st = stats(v.closed);
+  const rs = tab === 'kraken' ? restateInfo('kraken') : null;
   let html = '<div class="bar" style="margin:0.8rem 0 0">' +
     (platform ? '<button id="scan-btn" onclick="scanNow()">Scan now</button>' : '') +
     '<button onclick="reportPdf(\'' + tab + '\')">Report PDF</button>' +
+    (rs && rs.pending.length ? '<button id="restate-btn" onclick="restatePast()">Restate past trades</button>' : '') +
     (platform ? '' : '<span class="dim">Positions in the main book are opened and closed from the Simulator.</span>') + '</div>';
+
+  if (rs && (rs.changed.length || rs.flagged.length)) {
+    html += '<div class="label">Restated</div><div class="runbox">' +
+      '<div class="line">' + rs.changed.length + ' trade' + (rs.changed.length === 1 ? '' : 's') + ' corrected: ' +
+        rs.rerouted + ' moved from margin to futures, ' + rs.refilled + ' with ' + (rs.refilled === 1 ? 'its stop' : 'their stops') + ' re-filled.</div>' +
+      '<div class="line">Closed trades now total <span class="' + cls(rs.now) + '">' + signed(rs.now) + '</span>' +
+        ' — recorded as <span class="' + cls(rs.recorded) + '">' + signed(rs.recorded) + '</span>.</div>' +
+      (rs.flagged.length ? '<div class="line dim">' + rs.flagged.length + ' kept as recorded: ' +
+        rs.flagged.map(t => esc(t.ticker)).join(', ') + ' — see each trade below.</div>' : '') +
+      (rs.changed.length ? '<div class="line" style="margin-top:0.4rem"><button class="small" onclick="undoRestate()">Undo restatement</button></div>' : '') +
+      '</div>';
+  }
 
   if (platform) {
     const runs = state.runs.filter(r => (r.books || {})[tab]);
@@ -284,10 +332,14 @@ function renderPanel() {
     ? '<table><tr><th>Coin</th><th>How it closed</th><th class="num">Result</th><th class="num">Fees</th></tr>' + closed.map(t => {
         const side = String(t.direction).toLowerCase() === 'short' ? 'short' : 'long';
         const fee = Number(t.fees_paid) > 0 ? Number(t.fees_paid) : Number(t.commission) || 0;
+        const orig = t.original && typeof t.original === 'object' ? t.original : null;
         return '<tr><td><strong>' + esc(t.ticker) + '</strong> <span class="tag ' + side + '">' + side.toUpperCase() + '</span>' +
-          '<div class="small-dim">' + when(t.closed_at) + (platform ? ' · ' + esc(howText(t)) : '') + '</div></td>' +
-          '<td>' + esc(REASONS[t.close_reason] || t.close_reason || '—') + '</td>' +
-          '<td class="num ' + cls(t.gain_loss) + '">' + signed(t.gain_loss) + '<div>' + pct(t.gain_loss_pct) + '</div></td>' +
+          '<div class="small-dim">' + when(t.closed_at) + (platform ? ' · ' + esc(howText(t)) : '') + (orig ? ' · restated' : '') + '</div></td>' +
+          '<td>' + esc(REASONS[t.close_reason] || t.close_reason || '—') +
+            (t.restate_note ? '<div class="small-dim">' + esc(String(t.restate_note).charAt(0).toUpperCase() + String(t.restate_note).slice(1)) + '</div>' : '') +
+            (t.restate_flag ? '<div class="small-warn">' + esc(FLAG_TEXT[t.restate_flag] || t.restate_flag) + '</div>' : '') + '</td>' +
+          '<td class="num ' + cls(t.gain_loss) + '">' + signed(t.gain_loss) + '<div>' + pct(t.gain_loss_pct) + '</div>' +
+            (orig ? '<div class="small-dim">was ' + signed(orig.gain_loss) + '</div>' : '') + '</td>' +
           '<td class="num dim">' + money(fee) + '</td></tr>';
       }).join('') + '</table>'
     : '<div class="empty">No closed trades yet.</div>';
@@ -337,6 +389,54 @@ async function closePos(id, ticker) {
     else notice(ticker + ' closed at $' + px(r.price) + ': ' + signed(r.net_gl) + ' after ' + money(r.fees) + ' in costs.');
   } catch (e) {
     notice('Could not close ' + ticker + ': platform-books could not be reached.', true);
+  }
+  await loadAll();
+}
+
+// Restates the Kraken book's early closed trades in platform-books. Each call
+// works for up to about two minutes, so it is called again until done.
+async function restatePast() {
+  const rs = restateInfo('kraken');
+  if (!rs.ready) { notice('Restating needs add_restatement.sql. Run it in Supabase → SQL Editor, then try again.', true); return; }
+  if (!confirm('Restate ' + rs.pending.length + ' past Kraken trade' + (rs.pending.length === 1 ? '' : 's') +
+               ' the way the current rules record them?\n\nMargin shorts in coins with a Kraken future become futures trades, ' +
+               'and stops recorded past their level are re-filled from the exchange\'s prices. ' +
+               'The recorded figures are kept, and Undo puts them back.')) return;
+  const btn = document.getElementById('restate-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Restating…'; }
+  const total = { processed: 0, rerouted: 0, refilled: 0, stayed_open: 0, no_history: 0 };
+  let last = null;
+  try {
+    for (let i = 0; i < 10; i++) {
+      notice('Restating… ' + total.processed + ' of ' + rs.pending.length + '+ checked. Checking prices takes a moment for each trade.');
+      const res = await fetch(FN('platform-books'), { method: 'POST', headers: FN_HEADERS, body: JSON.stringify({ action: 'restate', book: 'kraken' }) });
+      const r = await res.json().catch(() => ({}));
+      if (!res.ok || r.error) { notice('Restating stopped: ' + (r.error || 'HTTP ' + res.status) + (total.processed ? ' — ' + total.processed + (total.processed === 1 ? ' trade was' : ' trades were') + ' done; tap Restate past trades again to finish.' : ''), true); await loadAll(); return; }
+      total.processed += r.processed || 0; total.rerouted += r.rerouted || 0; total.refilled += r.refilled || 0;
+      total.stayed_open += (r.flagged && r.flagged.stayed_open) || 0; total.no_history += (r.flagged && r.flagged.no_history) || 0;
+      last = r;
+      if (r.done) break;
+    }
+    const kept = total.stayed_open + total.no_history;
+    notice('Restated: ' + total.rerouted + ' moved to futures, ' + total.refilled + ' stop' + (total.refilled === 1 ? '' : 's') + ' re-filled' +
+           (kept ? ', ' + kept + ' kept as recorded' : '') + '. Kraken balance now ' + usd(last ? last.balance : 0) + '.' +
+           (last && !last.done ? ' Some trades are left — tap Restate past trades again.' : ''));
+  } catch (e) {
+    notice('Restating stopped: platform-books could not be reached.' + (total.processed ? ' Tap Restate past trades again to finish.' : ''), true);
+  }
+  await loadAll();
+}
+
+async function undoRestate() {
+  if (!confirm('Put back the recorded figures for every restated Kraken trade?')) return;
+  notice('Putting back the recorded figures…');
+  try {
+    const res = await fetch(FN('platform-books'), { method: 'POST', headers: FN_HEADERS, body: JSON.stringify({ action: 'undo_restate', book: 'kraken' }) });
+    const r = await res.json().catch(() => ({}));
+    if (!res.ok || r.error) notice('Could not undo: ' + (r.error || 'HTTP ' + res.status), true);
+    else notice('Recorded figures put back for ' + r.restored + ' trade' + (r.restored === 1 ? '' : 's') + '. Kraken balance ' + usd(r.balance) + '.');
+  } catch (e) {
+    notice('Could not undo: platform-books could not be reached.', true);
   }
   await loadAll();
 }
@@ -405,9 +505,19 @@ async function reportPdf(key) {
   v.closed.slice().sort((a, b) => String(b.closed_at || '').localeCompare(String(a.closed_at || ''))).forEach(t => {
     const d = toDate(t.closed_at);
     cols([d ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '-', t.ticker, String(t.direction).toUpperCase(),
-      px(t.entry_price), px(t.current_price), signed(t.gain_loss) + ' ' + pct(t.gain_loss_pct), REASONS[t.close_reason] || t.close_reason || '-'], cx);
+      px(t.entry_price), px(t.current_price), signed(t.gain_loss) + ' ' + pct(t.gain_loss_pct),
+      (REASONS[t.close_reason] || t.close_reason || '-') + (t.original && typeof t.original === 'object' ? ' (restated)' : '')], cx);
   });
   if (key !== 'app') { nl(10); text('Futures funding payments are not included. Kraken margin costs use the top of its published range.', M, 8, font, rgb(0.4, 0.4, 0.4)); }
+  if (key === 'kraken') {
+    const rs = restateInfo('kraken');
+    if (rs.changed.length) {
+      nl(12);
+      text(rs.changed.length + ' trades restated as the current rules record them (' + rs.rerouted + ' margin to futures, ' + rs.refilled +
+           ' stops re-filled). Recorded total ' + signed(rs.recorded) + '.', M, 8, font, rgb(0.4, 0.4, 0.4));
+      if (rs.flagged.length) { nl(11); text(rs.flagged.length + ' kept as recorded: ' + rs.flagged.map(t => t.ticker).join(', ') + '.', M, 8, font, rgb(0.4, 0.4, 0.4)); }
+    }
+  }
   const bytes = await doc.save();
   const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
   const a = document.createElement('a');
