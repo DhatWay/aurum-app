@@ -880,13 +880,17 @@ footer p { font-size: 0.6rem; letter-spacing: 0.12em; color: var(--muted); text-
 
   <div style="display:flex; gap:0.6rem; margin-bottom:0.8rem; flex-wrap:wrap;">
     <button id="auto-mode-btn" onclick="toggleAutoMode()" style="flex:1; min-width:150px; background:transparent; border:1px solid rgba(107,101,96,0.4); color:#6B6560; font-family:'DM Sans',sans-serif; font-size:0.72rem; letter-spacing:0.15em; padding:0.7rem 1rem; cursor:pointer;">AUTONOMOUS: OFF</button>
-    <button onclick="runAutonomousCycle(true)" style="flex:1; min-width:150px; background:transparent; border:1px solid rgba(201,168,76,0.3); color:#C9A84C; font-family:'DM Sans',sans-serif; font-size:0.72rem; letter-spacing:0.15em; padding:0.7rem 1rem; cursor:pointer;">FILL TO 10 ONCE</button>
+    <button id="fill-once-btn" onclick="fillOnce()" style="flex:1; min-width:150px; background:transparent; border:1px solid rgba(201,168,76,0.3); color:#C9A84C; font-family:'DM Sans',sans-serif; font-size:0.72rem; letter-spacing:0.15em; padding:0.7rem 1rem; cursor:pointer;">FILL TO 10 ONCE</button>
   </div>
   <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.35rem;">
     <div style="font-size:0.6rem; letter-spacing:0.2em; color:#6B6560; font-family:'IBM Plex Mono',monospace;">SCAN LOG</div>
     <button onclick="clearAutoLog()" style="background:transparent; border:1px solid rgba(107,101,96,0.4); color:#6B6560; font-family:'IBM Plex Mono',monospace; font-size:0.58rem; letter-spacing:0.12em; padding:0.25rem 0.55rem; cursor:pointer;">CLEAR</button>
   </div>
-  <div id="auto-status" style="font-size:0.68rem; color:#6B6560; font-family:'IBM Plex Mono',monospace; margin-bottom:1rem; line-height:1.6; max-height:220px; overflow-y:auto; -webkit-overflow-scrolling:touch; white-space:pre-wrap; border:1px solid rgba(201,168,76,0.15); padding:0.6rem;">Manual mode. FILL TO 10 ONCE runs a single cycle. AUTONOMOUS keeps refilling every 5 min as positions close.</div>
+  <div id="auto-status" style="font-size:0.68rem; color:#6B6560; font-family:'IBM Plex Mono',monospace; margin-bottom:1rem; line-height:1.6; max-height:220px; overflow-y:auto; -webkit-overflow-scrolling:touch; white-space:pre-wrap; border:1px solid rgba(201,168,76,0.15); padding:0.6rem;">FILL TO 10 ONCE runs one scan on the server. AUTONOMOUS runs there too, with the app open or closed: it checks every 15 minutes and scans when a position has closed, or an hour has passed with slots empty.</div>
+  <div id="fills-wrap" style="display:none; margin-bottom:1rem;">
+    <div style="font-size:0.6rem; letter-spacing:0.2em; color:#6B6560; font-family:'IBM Plex Mono',monospace; margin-bottom:0.35rem;">FILLS &middot; COPY ONE TO PLACE ITS POSITIONS YOURSELF</div>
+    <div id="fills-list" style="font-size:0.68rem; font-family:'IBM Plex Mono',monospace; color:#B8B0A0; line-height:1.6;"></div>
+  </div>
 
   <button class="btn-claude" id="claude-btn" onclick="getClaudeSuggestion()">Get Claude Trade Suggestion</button>
   <div class="claude-thinking" id="claude-thinking">Claude is analyzing your watchlist and algorithms...</div>
@@ -3130,6 +3134,12 @@ async function dismissAlert(id) {
 // Flow: scan candidates -> Governor scores each -> ONE Claude call
 // decides yes/no across all -> approved trades open automatically.
 // As positions close, the next cycle backfills to preset().positions.
+//
+// AUTONOMOUS and FILL TO 10 ONCE now run this scan on the server, in the
+// autopilot function, so it keeps going with the app closed — see SERVER
+// AUTOPILOT below. The code here still runs FILL TO 10 ONCE while live trading
+// is armed, since real swaps only ever ran from this page. Any change to the
+// scan must be made in autopilot too; its tests check the two open the same.
 // ══════════════════════════════════════════════════════════
 
 // Position count comes from the active preset — see SCALE_PRESETS.
@@ -3268,7 +3278,6 @@ function checkContractDrift(gov) {
 function limits() {
   return THRESHOLDS[activeMode === 'crypto' ? 'crypto' : 'stock'];
 }
-const AUTO_CYCLE_MS      = 300000; // 5 minutes
 
 // Coin universe. Must stay in sync with CG_IDS in the Governor —
 // a coin absent there cannot be priced and will be rejected.
@@ -3304,7 +3313,6 @@ const CRYPTO_UNIVERSE = [
 
 let autoModeEnabled  = false;
 let autoCycleRunning = false;
-let autoCycleTimer   = null;
 
 // The scan log used to REPLACE its content on every call, so only the final
 // line survived a scan. Every wave line — how many scored, why candidates
@@ -3312,19 +3320,35 @@ let autoCycleTimer   = null;
 // stuck scan impossible to diagnose from the page. It now keeps a bounded
 // history, newest first, in a box with its own scroll.
 const AUTO_LOG_MAX = 80;
-let autoLogLines = [];
+let autoLogLines = [];   // [time ms, text], newest first — lines written here
+let logClearedAt = 0;
 function autoLog(msg) {
-  const t = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  autoLogLines.unshift(t + '  ' + msg);
+  autoLogLines.unshift([Date.now(), msg]);
   if (autoLogLines.length > AUTO_LOG_MAX) autoLogLines.length = AUTO_LOG_MAX;
-  const el = document.getElementById('auto-status');
-  if (!el) return;
-  el.textContent = autoLogLines.join('\n');
+  renderScanLog();
 }
 function clearAutoLog() {
   autoLogLines = [];
+  logClearedAt = Date.now();
+  renderScanLog();
+}
+// The page's own lines and the server's, newest first, in one box.
+function renderScanLog() {
   const el = document.getElementById('auto-status');
-  if (el) el.textContent = 'Log cleared.';
+  if (!el) return;
+  const all = autoLogLines.map((l, i) => [l[0], -i, l[1]]);
+  autopilotRuns.forEach(r => (Array.isArray(r.lines) ? r.lines : []).forEach((l, i) => {
+    const ms = parseDbTime(l[0]).getTime();
+    if (ms > logClearedAt) all.push([ms, Number(r.id) * 10000 + i, l[1]]);
+  }));
+  all.sort((a, b) => b[0] - a[0] || b[1] - a[1]);
+  const fmt = ms => new Date(ms).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const st = autopilotState;
+  const head = st && st.last_check_at && parseDbTime(st.last_check_at).getTime() > logClearedAt
+    ? 'Server check ' + fmt(parseDbTime(st.last_check_at).getTime()) + ' — ' + (st.last_check_note || '') + '\n'
+    : '';
+  const body = all.slice(0, AUTO_LOG_MAX).map(x => fmt(x[0]) + '  ' + x[2]).join('\n');
+  el.textContent = head + body || (logClearedAt ? 'Log cleared.' : el.textContent);
 }
 
 // ══════════════════════════════════════════════════════════
@@ -6191,23 +6215,234 @@ async function runAutonomousCycle(manualTrigger) {
   }
 }
 
-function toggleAutoMode() {
-  autoModeEnabled = !autoModeEnabled;
+// ══════════════════════════════════════════════════════════════════
+// SERVER AUTOPILOT
+//
+// AUTONOMOUS used to be a 5-minute timer on this page. Android freezes a page
+// as soon as you leave the app, so the timer stopped, and the switch was not
+// saved, so it was off again after every reload. The switch is now saved in
+// trading_settings and the autopilot function does the work: every 15 minutes
+// it checks, and scans when a position has closed or an hour has passed with
+// slots empty. FILL TO 10 ONCE asks it for a scan now. This page follows each
+// scan's log, carries a long one on while it is open, and keeps a COPY button
+// for every scan that opened positions.
+// ══════════════════════════════════════════════════════════════════
+const AUTOPILOT_URL = SUPABASE_URL + '/functions/v1/autopilot';
+let autopilotReady = true;     // false until add_autopilot.sql has run
+let autopilotState = null;     // what the server's last check saw
+let autopilotRuns  = [];       // recent scans with their log lines, newest first
+let autopilotFills = [];       // the last 7 days' scans, without their lines
+let followId = null, followTimer = null, followToken = 0;
+const FILL_TRIGGERS = { manual: 'FILL TO 10 ONCE', auto_on: 'Autonomous', schedule: 'Autonomous' };
+
+function renderAutoButton() {
   const btn = document.getElementById('auto-mode-btn');
-  if (btn) {
-    btn.textContent = autoModeEnabled ? 'AUTONOMOUS: ON' : 'AUTONOMOUS: OFF';
-    btn.style.color       = autoModeEnabled ? '#C9A84C' : '#6B6560';
-    btn.style.borderColor = autoModeEnabled ? 'rgba(201,168,76,0.6)' : 'rgba(107,101,96,0.4)';
+  if (!btn) return;
+  btn.textContent = autoModeEnabled ? 'AUTONOMOUS: ON' : 'AUTONOMOUS: OFF';
+  btn.style.color       = autoModeEnabled ? '#C9A84C' : '#6B6560';
+  btn.style.borderColor = autoModeEnabled ? 'rgba(201,168,76,0.6)' : 'rgba(107,101,96,0.4)';
+}
+
+async function loadAutopilot() {
+  try {
+    const since = new Date(Date.now() - 7 * 86400000).toISOString();
+    const [ts, stR, runsR, fillsR] = await Promise.all([
+      db.from('trading_settings').select('*').limit(1),
+      db.from('autopilot_state').select('*').eq('id', 1).maybeSingle(),
+      db.from('autopilot_runs').select('*').order('started_at', { ascending: false }).limit(8),
+      db.from('autopilot_runs').select('id, started_at, finished_at, trigger, status, settings, balance, opened')
+        .gte('started_at', since).order('started_at', { ascending: false }),
+    ]);
+    const row = ts.data && ts.data[0];
+    autopilotReady  = !!row && ('auto_enabled' in row) && !stR.error && !runsR.error;
+    autoModeEnabled = !!(row && row.auto_enabled);
+    autopilotState  = stR.data || null;
+    if (!runsR.error)  autopilotRuns  = runsR.data || [];
+    if (!fillsR.error) autopilotFills = fillsR.data || [];
+  } catch (e) { autopilotReady = false; }
+  renderAutoButton();
+  renderScanLog();
+  renderFills();
+  // A scan still running is followed; one that ran out of time is carried on.
+  const live = autopilotRuns.find(r => r.status === 'running' || r.status === 'continues');
+  if (live && followId !== live.id) followRun(live.id);
+}
+
+async function toggleAutoMode() {
+  if (!autopilotReady) {
+    autoLog('AUTONOMOUS now runs on the server. Run add_autopilot.sql in Supabase and deploy the autopilot function first.');
+    return;
   }
-  clearInterval(autoCycleTimer);
-  if (autoModeEnabled) {
-    autoLog('Autonomous mode on — maintaining ' + preset().positions + ' positions.');
-    runAutonomousCycle();
-    autoCycleTimer = setInterval(runAutonomousCycle, AUTO_CYCLE_MS);
+  const next = !autoModeEnabled;
+  const { data } = await db.from('trading_settings').select('id').limit(1);
+  const res = (data && data.length)
+    ? await writeOrWarn('AUTONOMOUS switch', db.from('trading_settings').update({ auto_enabled: next }).eq('id', data[0].id))
+    : { ok: false };
+  if (!res.ok) { autoLog('The AUTONOMOUS switch could not be saved — run add_autopilot.sql in Supabase first.'); return; }
+  autoModeEnabled = next;
+  renderAutoButton();
+  if (next) {
+    autoLog('Autonomous mode on — the server keeps ' + preset().positions + (swingEnabled ? ' long and ' + preset().positions + ' short' : ' positions') +
+            ' filled, with the app open or closed. Scanning now.');
+    const d = await startServerScan('auto_on');
+    if (d && d.run_id) followRun(d.run_id);
   } else {
-    autoLog('Manual mode. Autonomous cycle stopped.');
+    autoLog('Autonomous mode off. The server opens nothing more by itself; open positions are still managed.');
   }
 }
+
+// FILL TO 10 ONCE. With live trading armed it runs here, as it always has:
+// the server only opens paper positions.
+async function fillOnce() {
+  if (liveArmed) return runAutonomousCycle(true);
+  const d = await startServerScan('manual');
+  if (d && d.run_id) followRun(d.run_id);
+}
+
+// Asks the server for a scan. Returns its reply, or null with the reason logged.
+async function startServerScan(trigger) {
+  const btn = document.getElementById('fill-once-btn');
+  if (btn && trigger === 'manual') btn.textContent = 'STARTING...';
+  try {
+    const res = await fetchWithTimeout(AUTOPILOT_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + GOVERNOR_ANON_KEY },
+      body: JSON.stringify({ trigger }),
+    }, 30000);
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || data.error) {
+      autoLog('The server scan could not start — ' + ((data && data.error) || 'HTTP ' + res.status) +
+              (res.status === 404 ? '. Deploy the autopilot function first.' : '.'));
+      return null;
+    }
+    if (data.busy && trigger !== 'carry') autoLog('A scan is already running on the server — following it.');
+    return data;
+  } catch (e) {
+    autoLog('The server scan could not start — ' + ((e && e.message) || 'no reply') + '.');
+    return null;
+  } finally {
+    if (btn) btn.textContent = 'FILL TO 10 ONCE';
+  }
+}
+
+// Follows one scan's log until it ends. A scan that ran out of time is
+// carried on at once while this page is open, instead of at the next check.
+function followRun(id, carried = 0) {
+  followId = id;
+  const token = ++followToken;
+  clearTimeout(followTimer);
+  const tick = async () => {
+    if (token !== followToken) return;
+    let r = null;
+    try { const res = await db.from('autopilot_runs').select('*').eq('id', id).maybeSingle(); r = res.data; } catch (e) {}
+    if (r) {
+      const i = autopilotRuns.findIndex(x => x.id === r.id);
+      if (i >= 0) autopilotRuns[i] = r; else autopilotRuns.unshift(r);
+      renderScanLog();
+    }
+    if (r && r.status === 'running') { followTimer = setTimeout(tick, 3000); return; }
+    if (r && r.status === 'continues' && carried < 8 && document.visibilityState !== 'hidden') {
+      followTimer = setTimeout(async () => {
+        if (token !== followToken) return;
+        const d = await startServerScan('carry');
+        if (token === followToken) followRun((d && d.run_id) || id, carried + 1);
+      }, 2500);
+      return;
+    }
+    followId = null;
+    await loadAutopilot();
+    loadTrades();
+    loadPortfolio();
+  };
+  tick();
+}
+
+function renderFills() {
+  const wrap = document.getElementById('fills-wrap'), list = document.getElementById('fills-list');
+  if (!wrap || !list) return;
+  const fills = autopilotFills.filter(r => Array.isArray(r.opened) && r.opened.length).slice(0, 10);
+  wrap.style.display = fills.length ? 'block' : 'none';
+  list.innerHTML = fills.map(r => {
+    const when = parseDbTime(r.finished_at || r.started_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const names = r.opened.map(o => expEsc(o.ticker) + ' ' + (o.direction === 'short' ? 'short' : 'long')).join(', ');
+    return '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:0.6rem; border-top:1px solid rgba(107,101,96,0.2); padding:0.45rem 0;">' +
+      '<div>' + expEsc(when) + ' &middot; ' + (FILL_TRIGGERS[r.trigger] || 'Scan') + ' &middot; ' + r.opened.length + ' opened' +
+      (r.status === 'running' || r.status === 'continues' ? ' so far' : '') +
+      '<div style="color:#6B6560;">' + names + '</div></div>' +
+      '<button id="fill-copy-' + r.id + '" onclick="copyFill(' + Number(r.id) + ')" style="flex-shrink:0; background:transparent; border:1px solid rgba(201,168,76,0.4); color:#C9A84C; font-family:\'IBM Plex Mono\',monospace; font-size:0.58rem; letter-spacing:0.12em; padding:0.3rem 0.6rem; cursor:pointer;">COPY</button></div>';
+  }).join('');
+}
+
+// Quantities to the precision an order can use: more decimals for cheaper coins.
+function fmtQty(q) {
+  const a = Math.abs(q);
+  return String(parseFloat(q.toFixed(a >= 100 ? 2 : a >= 1 ? 4 : 6)));
+}
+
+// One scan's new positions as orders, with the stop, target and trailing stop
+// under the exit rule that was in force when it opened them.
+function fillText(r) {
+  const s = r.settings || {};
+  const ruleKey = EXIT_RULES[s.exit_rule] ? s.exit_rule : 'now';
+  const rule = EXIT_RULES[ruleKey];
+  const when = parseDbTime(r.finished_at || r.started_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const money = v => '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const n = r.opened.length;
+  const head = ['AURUM — ' + n + ' new position' + (n === 1 ? '' : 's') + ' — ' + when];
+  if (Number(r.balance) > 0) head.push('Book ' + money(r.balance) + ' · amounts are % of it');
+  const body = r.opened.map((o, i) => {
+    const isShort = o.direction === 'short', crypto = o.type === 'crypto';
+    const entry = Number(o.entry), vol = Number(o.vol) > 0 ? Number(o.vol) : null;
+    const move = px => { const m = (isShort ? entry - px : px - entry) / entry * 100; return (m >= 0 ? '+' : '') + m.toFixed(1) + '%'; };
+    const at = x => fmtPrice(isShort ? entry * (1 - x * vol / 100) : entry * (1 + x * vol / 100)) + ' (+' + (x * vol).toFixed(1) + '%)';
+    const qty = Number(o.shares);
+    let trail;
+    if (vol === null)            trail = 'none — volatility unknown';
+    else if (ruleKey === 'plain') trail = 'none — stop and target only';
+    else if (ruleKey === 'scale') trail = 'stop to breakeven at ' + at(rule.beAt) + '; half banks at ' + at(rule.scaleAt) +
+                                          ', the rest follows ' + (rule.runnerBy * vol).toFixed(1) + '% behind';
+    else                          trail = 'starts at ' + at(rule.trailFrom) + ', then follows ' + (rule.trailBy * vol).toFixed(1) + '% behind';
+    return [
+      (i + 1) + '. ' + o.ticker + (crypto ? '/USD' : '') + '  ' + (isShort ? 'SHORT — sell' : 'LONG — buy'),
+      '   Amount  ' + money(o.value) + ' (' + Number(o.pct).toFixed(1) + '%) = ' +
+        (crypto ? fmtQty(qty) + ' ' + o.ticker : qty + ' share' + (qty === 1 ? '' : 's')),
+      '   Entry   ' + fmtPrice(entry),
+      '   Stop    ' + (Number(o.stop) > 0 ? fmtPrice(o.stop) + '   (' + move(Number(o.stop)) + ')' : '—'),
+      '   Target  ' + (!rule.target ? 'none under this rule' : Number(o.target) > 0 ? fmtPrice(o.target) + '   (' + move(Number(o.target)) + ')' : '—'),
+      '   Trail   ' + trail,
+    ].join('\n');
+  });
+  return head.join('\n') + '\n\n' + body.join('\n\n');
+}
+
+async function copyFill(id) {
+  const r = autopilotFills.find(x => Number(x.id) === Number(id)) || autopilotRuns.find(x => Number(x.id) === Number(id));
+  const btn = document.getElementById('fill-copy-' + id);
+  if (!r || !Array.isArray(r.opened) || !r.opened.length) return;
+  const text = fillText(r);
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; }
+  catch (e) {
+    // The clipboard API can be refused; a selected textarea copy still works
+    // on most Android browsers.
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:50vh;z-index:3000;background:#080808;color:#F0EDE6;font-size:0.7rem;';
+    document.body.appendChild(ta);
+    ta.focus(); ta.select();
+    try { ok = document.execCommand('copy'); } catch (e2) {}
+    setTimeout(function(){ ta.remove(); }, ok ? 300 : 15000);
+  }
+  if (btn) {
+    btn.textContent = ok ? 'COPIED' : 'SELECT AND COPY';
+    setTimeout(function(){ btn.textContent = 'COPY'; }, 2500);
+  }
+}
+
+// Back in the app: show what the server did while you were away.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') loadAutopilot();
+});
 
 function openNav() { document.getElementById('nav-overlay').classList.add('open'); }
 function closeNav() { document.getElementById('nav-overlay').classList.remove('open'); }
@@ -6231,6 +6466,7 @@ loadPhysicsSetting();
 checkOutcomeHealthOnOpen();
 loadExperiment();
 loadExitRule();
+loadAutopilot();
 </script>
 
 <script src="tickers.js"></script>

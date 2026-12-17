@@ -512,7 +512,7 @@
         <div class="faq-question-text">When does AURUM generate picks?</div>
         <div class="faq-icon">+</div>
       </div>
-      <div class="faq-answer">Two ways. <strong>FILL TO 10 ONCE</strong> on the Simulator runs one scan immediately. <strong>AUTONOMOUS</strong> keeps the book filled while the app is open: it checks every 5 minutes, but only rescans when a position has closed or an hour has passed, so it does not burn scans finding nothing. <strong>Get Claude Trade Suggestion</strong> still gives a single on-demand pick.</div>
+      <div class="faq-answer">Two ways. <strong>FILL TO 10 ONCE</strong> on the Simulator runs one scan immediately. <strong>AUTONOMOUS</strong> keeps the book filled from the server, with the app open or closed: it checks every 15 minutes, but only scans when a position has closed or an hour has passed, so it does not burn scans finding nothing. <strong>Get Claude Trade Suggestion</strong> still gives a single on-demand pick.</div>
     </div>
 
     <div class="faq-item" data-keywords="email brief weekly notification">
@@ -583,7 +583,7 @@
         <div class="faq-question-text">What is the difference between FILL TO 10 ONCE and AUTONOMOUS?</div>
         <div class="faq-icon">+</div>
       </div>
-      <div class="faq-answer"><strong>FILL TO 10 ONCE</strong> runs one scan now and stops. <strong>AUTONOMOUS</strong> repeats on its own while the app is open — it checks every 5 minutes but only rescans after a position closes or an hour passes. Both use the same funnel, gate and sizing. Neither opens positions with the app closed: opening needs the app, managing does not.</div>
+      <div class="faq-answer"><strong>FILL TO 10 ONCE</strong> runs one scan now and stops. <strong>AUTONOMOUS</strong> repeats on its own — it checks every 15 minutes but only scans after a position closes or an hour passes. Both run on the server with the same funnel, gate and sizing, so both keep going with the app closed. A scan that needs longer than one server run allows — Claude scoring, or stocks paced to Twelve Data&rsquo;s limit — saves its place and carries on, straight away if the Simulator is open. With live trading armed, AUTONOMOUS opens nothing and FILL TO 10 ONCE runs in the page, as before.</div>
     </div>
 
     <div class="faq-item" data-keywords="scan log history wave why failed clear">
@@ -591,7 +591,7 @@
         <div class="faq-question-text">What is the scan log?</div>
         <div class="faq-icon">+</div>
       </div>
-      <div class="faq-answer">The box under the scan buttons. It keeps the last 80 lines, newest first and timestamped: how many coins were screened, which of your watchlist coins sat outside the volatility band, how each wave scored, and why candidates failed. <strong>Read it whenever a scan opens fewer positions than you expect.</strong> CLEAR empties it.</div>
+      <div class="faq-answer">The box under the scan buttons. The server&rsquo;s last check sits at the top, then the last 80 lines, newest first and timestamped — the server&rsquo;s scans and anything the page itself reported: how many coins were screened, which of your watchlist coins sat outside the volatility band, how each wave scored, and why candidates failed. <strong>Read it whenever a scan opens fewer positions than you expect.</strong> CLEAR empties it.</div>
     </div>
 
     <div class="faq-item" data-keywords="copy all positions export clipboard trail">
@@ -600,6 +600,14 @@
         <div class="faq-icon">+</div>
       </div>
       <div class="faq-answer">Tap <strong>COPY ALL</strong> beside Open Positions. It copies every open trade as plain text — ticker, direction, quantity, entry, current price, stop, target, trailing status, volatility and CoinGecko id. The trail line shows either the exact price where the trailing stop will activate, or, once it is active, how far behind the price it is following and what it has locked in.</div>
+    </div>
+
+    <div class="faq-item" data-keywords="copy fill scan new positions place orders kraken coinbase trailing">
+      <div class="faq-question" onclick="toggleFaq(this)">
+        <div class="faq-question-text">How do I copy a scan&rsquo;s new positions to place them myself?</div>
+        <div class="faq-icon">+</div>
+      </div>
+      <div class="faq-answer">Under the scan log, <strong>FILLS</strong> lists every scan from the last 7 days that opened positions &mdash; your FILL TO 10 ONCE taps and autonomous&rsquo;s scans while you were away. Tap <strong>COPY</strong> on one. It copies those positions as orders: ticker, buy or sell short, the dollar amount and its share of the book, quantity, entry, stop, target, and the trailing stop &mdash; the price where it starts and how far behind the price it follows, under the exit rule that was in force. The prices are the scan&rsquo;s; yours will differ a little when you place them.</div>
     </div>
 
     <div class="faq-item" data-keywords="system diagnostics scan backtest check outcomes recalibrate">
@@ -1147,7 +1155,7 @@
         <div class="faq-question-text">What runs automatically while the app is offline?</div>
         <div class="faq-icon">+</div>
       </div>
-      <div class="faq-answer">Server-side, on schedule: the <strong>Position Monitor</strong> prices every open trade, raises trailing stops, applies the stale rule, runs Swing reviews and closes on stop or target. The <strong>Strategy Monitor</strong> compares Day and Swing results. The <strong>news</strong> job fetches headlines for your watchlist. Opening new positions still needs the app. The Diagnostic page&rsquo;s Workers section shows what each one last wrote.</div>
+      <div class="faq-answer">Server-side, on schedule: the <strong>Position Monitor</strong> prices every open trade, raises trailing stops, applies the stale rule, runs Swing reviews and closes on stop or target. The <strong>Strategy Monitor</strong> compares Day and Swing results. The <strong>news</strong> job fetches headlines for your watchlist. With <strong>AUTONOMOUS</strong> on, the <strong>Autopilot</strong> opens new positions too: it checks every 15 minutes and scans when a position has closed or an hour has passed. The Diagnostic page&rsquo;s Workers section shows what each one last wrote.</div>
     </div>
 
   </div>
